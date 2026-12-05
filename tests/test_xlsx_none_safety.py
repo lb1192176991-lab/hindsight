@@ -101,6 +101,36 @@ class TestXlsxNoneSafety(unittest.TestCase):
         rows = list(openpyxl.load_workbook(io.BytesIO(buffer.getvalue())).active.iter_rows(values_only=True))
         self.assertEqual(rows[0][0], 'a normal value')
 
+    def test_long_string_is_measured_in_utf16_units(self):
+        # Excel counts UTF-16 code units, not code points: an emoji is 2 units.
+        # 20,000 emoji are 20,000 code points but 40,000 code units, so they must
+        # be truncated even though len() alone would pass them through.
+        workbook, buffer = _build_workbook()
+        worksheet = workbook.add_worksheet('emoji')
+        worksheet.write_string(0, 0, '\U0001f600' * 20000)
+        workbook.close()
+
+        rows = list(openpyxl.load_workbook(io.BytesIO(buffer.getvalue())).active.iter_rows(values_only=True))
+        cell = rows[0][0]
+        self.assertTrue(cell.endswith(NoneSafeWorksheet.TRUNCATION_SUFFIX))
+        self.assertEqual(len(cell.encode('utf-16-le')) // 2,
+                         NoneSafeWorksheet.MAX_CELL_LENGTH)
+
+    def test_truncation_never_splits_a_surrogate_pair(self):
+        # The cut must land on a code point boundary: with one ASCII unit of
+        # room left before the suffix, an emoji (2 units) is dropped whole instead
+        # of leaving half of its surrogate pair in the cell.
+        prefix = 'x' * (NoneSafeWorksheet.MAX_CELL_LENGTH
+                        - len(NoneSafeWorksheet.TRUNCATION_SUFFIX) - 1)
+        workbook, buffer = _build_workbook()
+        worksheet = workbook.add_worksheet('boundary')
+        worksheet.write_string(0, 0, prefix + '\U0001f600' + 'y' * 100)
+        workbook.close()
+
+        rows = list(openpyxl.load_workbook(io.BytesIO(buffer.getvalue())).active.iter_rows(values_only=True))
+        cell = rows[0][0]
+        self.assertEqual(cell, prefix + NoneSafeWorksheet.TRUNCATION_SUFFIX)
+
     def test_a1_notation_still_works(self):
         # The overrides keep the base class's @convert_cell_args behaviour.
         workbook, buffer = _build_workbook()

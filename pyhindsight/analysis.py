@@ -31,6 +31,29 @@ import rich.text
 
 log = logging.getLogger(__name__)
 
+def _utf16_length(value):
+    """Number of UTF-16 code units in *value*: the unit Excel counts for cell limits."""
+
+    return len(value.encode('utf-16-le')) // 2
+
+
+def _truncate_to_utf16(value, unit_limit):
+    """The longest prefix of *value* within *unit_limit* UTF-16 code units.
+
+    Cuts on a code point boundary, so a surrogate pair is never split.
+    """
+
+    kept = []
+    used = 0
+    for char in value:
+        char_units = _utf16_length(char)
+        if used + char_units > unit_limit:
+            break
+        kept.append(char)
+        used += char_units
+    return ''.join(kept)
+
+
 class NoneSafeWorksheet(xlsxwriter.worksheet.Worksheet):
     """Worksheet that renders a None value as an empty (but still formatted) cell.
 
@@ -67,8 +90,9 @@ class NoneSafeWorksheet(xlsxwriter.worksheet.Worksheet):
     def _write_string(self, row, col, string, cell_format=None):
         # write_string() and write()'s string branch both funnel through here, so
         # patching this one spot marks truncation for every string-writing path.
-        if len(string) > self.MAX_CELL_LENGTH:
-            string = string[:self.MAX_CELL_LENGTH - len(self.TRUNCATION_SUFFIX)] + self.TRUNCATION_SUFFIX
+        if _utf16_length(string) > self.MAX_CELL_LENGTH:
+            budget = self.MAX_CELL_LENGTH - _utf16_length(self.TRUNCATION_SUFFIX)
+            string = _truncate_to_utf16(string, budget) + self.TRUNCATION_SUFFIX
         return super()._write_string(row, col, string, cell_format)
 
     @xlsxwriter.worksheet.convert_cell_args
