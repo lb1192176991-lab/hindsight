@@ -2117,8 +2117,15 @@ class Firefox(WebBrowser):
             log.error(f' - Could not read cache directory: {e}')
             return None
 
+        # A sibling named like the profile (e.g. ``abc.default-backup``) must not
+        # count as inside it: require a path separator (or the path end) after the
+        # profile prefix. The profile path is stored extended-length (long_path),
+        # so both sides are converted before comparing.
+        profile = utils.long_path(os.path.normpath(self.profile_path))
+        cache = utils.long_path(cache_entries_dir)
+        inside_profile = (cache == profile or cache.startswith(profile + os.sep))
         source_item = utils.relpath(cache_entries_dir, self.profile_path) \
-            if cache_entries_dir.startswith(self.profile_path) else cache_entries_dir
+            if inside_profile else cache_entries_dir
         skipped = 0
         recovery_counts = {}
         for name in names:

@@ -1,5 +1,8 @@
 import datetime
 import os
+import pathlib
+import shutil
+import tempfile
 import unittest
 
 from pyhindsight.browsers.firefox import Firefox
@@ -75,6 +78,56 @@ class TestFirefoxCache2(unittest.TestCase):
         self.assertIn('text/html', item.data_summary)
         self.assertEqual(item.etag, '"fixture-etag"')
         self.assertEqual(item.last_modified, 'Mon, 15 Jan 2024 11:00:00 GMT')
+
+
+class TestCacheDirBoundary(unittest.TestCase):
+    """get_cache decides relative vs absolute source_item by prefix matching.
+
+    A cache directory whose name merely starts with the profile's name (for
+    example ``abc.default-backup`` next to a profile ``abc.default``) is outside
+    the profile and must keep its full path as the source_item.
+    """
+
+    FIXTURE_ENTRY = os.path.join(FIXTURE_DIR, 'cache2', 'entries',
+                                 'FIXTUREENTRY00000000000000000000FIXTURE0')
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _entries(self, cache_parts):
+        root = pathlib.Path(self.tmp.name)
+        profile = root / 'Profiles' / 'abc.default'
+        profile.mkdir(parents=True)
+        entries = root.joinpath(*cache_parts)
+        entries.mkdir(parents=True)
+        shutil.copyfile(self.FIXTURE_ENTRY,
+                        entries / 'FIXTUREENTRY00000000000000000000FIXTURE0')
+        return profile, entries
+
+    def _run(self, profile, entries):
+        ff = Firefox(str(profile), no_copy=True, temp_dir=None,
+                     timezone=datetime.timezone.utc)
+        ff.parsed_artifacts = []
+        ff.parsed_storage = []
+        ff.preferences = []
+        count = ff.get_cache(str(entries))
+        return ff.parsed_artifacts, count
+
+    def test_a_sibling_profile_named_cache_is_outside_the_profile(self):
+        profile, entries = self._entries(
+            ('Profiles', 'abc.default-backup', 'cache2', 'entries'))
+        artifacts, count = self._run(profile, entries)
+        self.assertEqual(count, 1)
+        self.assertEqual(artifacts[0].source_item, str(entries))
+
+    def test_a_cache_inside_the_profile_stays_relative(self):
+        profile, entries = self._entries(
+            ('Profiles', 'abc.default', 'cache2', 'entries'))
+        artifacts, count = self._run(profile, entries)
+        self.assertEqual(count, 1)
+        self.assertEqual(artifacts[0].source_item,
+                         os.path.join('cache2', 'entries'))
 
 
 if __name__ == '__main__':
