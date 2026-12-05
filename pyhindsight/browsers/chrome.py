@@ -150,6 +150,16 @@ def iterate_cache_entries(profile, decompress=True):
             yield key, entry, None
 
 
+def _session_id(value):
+    """Chrome stores -1 in tab_id/window_id when there was no valid session ID.
+
+    In the outputs -1 would read as a real tab or window, so it is treated as
+    unset (None), which XLSX, JSONL and SQLite all leave out on their own.
+    """
+
+    return None if value == -1 else value
+
+
 class Chrome(WebBrowser):
     def __init__(self, profile_path, browser_name=None, cache_path=None, version=None, timezone=None,
                  storage=None, available_decrypts=None, no_copy=None, temp_dir=None,
@@ -581,8 +591,8 @@ class Chrome(WebBrowser):
                     originator_cache_guid=row.get('originator_cache_guid'),
                     opener_visit=row.get('opener_visit'),
                     response_code=row.get('response_code'),
-                    tab_id=row.get('tab_id'),
-                    window_id=row.get('window_id'),
+                    tab_id=_session_id(row.get('tab_id')),
+                    window_id=_session_id(row.get('window_id')),
                 )
 
                 # Set the row type as determined earlier
